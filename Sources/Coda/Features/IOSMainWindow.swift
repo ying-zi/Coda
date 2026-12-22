@@ -827,17 +827,17 @@ public struct IOSMainWindow: View {
         settings.appearance.colorScheme ?? systemColorScheme
     }
 
-    @State private var selectedTab: IOSTab = .home
+    @State private var selectedTab: IOSTab = .search
     /// The tab the iOS 16–25 tab stack is moved to. Only the push animates; the pages
     /// themselves change at once, so nothing inside them drifts.
-    @State private var pagerTab: IOSTab = .home
+    @State private var pagerTab: IOSTab = .search
     /// The tab being pushed out while the next is pushed in (iOS 16–25 tab stack).
     @State private var leavingTab: IOSTab?
     @State private var slideCount = 0
     /// The iOS 26 TabView's own selection. A plain `@State` binding, like the one 0.1.4
     /// gave it: with the computed `tabSelection` the Now Playing zoom lost the mini
     /// player as its source (see `iOS26TabInterface`).
-    @State private var nativeTab: IOSTab = .home
+    @State private var nativeTab: IOSTab = .search
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var showLogin = false
@@ -916,7 +916,17 @@ public struct IOSMainWindow: View {
 
     @ViewBuilder
     private var presentationRoot: some View {
-        if #available(iOS 18.0, *) {
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            // The player is resident in the middle tab on iPhone; nothing
+            // presents over the window. Anything still asking to show it
+            // (Cover Flow, the landscape bar) lands on that tab instead.
+            appContent
+                .modifier(PhonePlayerTabRedirect {
+                    if selectedTab != .search {
+                        tabSelection.wrappedValue = .search
+                    }
+                })
+        } else if #available(iOS 18.0, *) {
             zoomNowPlayingRoot
         } else {
             coverNowPlayingRoot
@@ -1074,21 +1084,10 @@ public struct IOSMainWindow: View {
 
     @ViewBuilder
     private var tabInterface: some View {
-        Group {
-            #if compiler(>=6.2)
-            if #available(iOS 26.0, *) {
-                iOS26TabInterface
-            } else {
-                customTabInterface
-            }
-            #else
-            customTabInterface
-            #endif
-        }
-        .modifier(MiniPlayerAccessoryModifier(
-            transitionNamespace: nowPlayingTransition,
-            isEnabled: !isPhoneLandscape
-        ))
+        // The QQ Music Lite style bar (round home, play/pause capsule, round
+        // "me") is custom on every iOS version, and the player page itself is
+        // the middle tab, so there is no mini player accessory either.
+        customTabInterface
     }
 
     #if compiler(>=6.2)
@@ -1144,7 +1143,16 @@ public struct IOSMainWindow: View {
                 let width = proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing
                 ZStack {
                     page(.home, width: width) { tabStack(.home) { HomeView() } }
-                    page(.search, width: width) { tabStack(.search) { SearchView(query: "").id(account.sessionRevision) } }
+                    // The middle tab is the player page itself. Explore
+                    // (SearchView) returns behind the search button in the
+                    // next step; its code is untouched meanwhile.
+                    page(.search, width: width) {
+                        tabStack(.search) {
+                            NowPlayingView(onOpenDestination: openDestination,
+                                           backgroundColorScheme: resolvedColorScheme,
+                                           isEmbeddedInTab: true)
+                        }
+                    }
                     page(.library, width: width) { tabStack(.library) { LibraryView(showLogin: $showLogin) } }
                 }
             }
@@ -1152,10 +1160,18 @@ public struct IOSMainWindow: View {
             .onChange(of: selectedTab) { pagerTab = $0 }
 
             if !isPhoneLandscape {
-                GlassTabBar(items: IOSTab.barItems, selection: tabSelection, onReselect: popToRoot)
-                    .frame(height: Theme.Layout.FloatingChrome.tabBarHeight)
-                    .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)
-                    .padding(.bottom, Theme.Layout.FloatingChrome.bottomMargin)
+                PlayerTabBar(selection: selectedTab, onSelect: { tab in
+                    if tab == selectedTab { popToRoot(tab) }
+                    else { tabSelection.wrappedValue = tab }
+                }, onCenter: {
+                    if selectedTab == .search {
+                        player.togglePlayPause()
+                    } else {
+                        tabSelection.wrappedValue = .search
+                    }
+                })
+                .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)
+                .padding(.bottom, Theme.Layout.FloatingChrome.bottomMargin)
             }
         }
     }
@@ -1350,9 +1366,15 @@ public struct IOSMainWindow: View {
         let isShown = pagerTab == tab
         let side: CGFloat = Self.order(of: tab) < Self.order(of: pagerTab) ? -1 : 1
         content()
-            // Pages keep their last rows clear of the landscape bar.
+            // Pages keep their last rows clear of the bottom bar.
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if isPhoneLandscape { Color.clear.frame(height: LandscapeChromeBar.height) }
+                if isPhoneLandscape {
+                    Color.clear.frame(height: LandscapeChromeBar.height)
+                } else {
+                    Color.clear.frame(
+                        height: 56 + Theme.Layout.FloatingChrome.bottomMargin
+                            + Theme.Layout.FloatingChrome.extraPadding)
+                }
             }
             .offset(x: isShown ? 0 : side * width)
             // A tab passing behind the two in motion stays out of sight.
@@ -1525,6 +1547,22 @@ enum NativeTabPush {
 /// that touched the app-wide flag in between can leave it out of step.
 /// Applies a modifier that depends on whether the player is shown, observing
 /// the flag here rather than in `IOSMainWindow.body` (see its `player`).
+/// On iPhone the player lives in the middle tab, so a request to present it
+/// as an overlay becomes a switch to that tab and the flag is cleared.
+private struct PhonePlayerTabRedirect: ViewModifier {
+    @ObservedObject private var chrome = PlayerChromeState.shared
+    let goToPlayerTab: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: chrome.showNowPlaying) { shown in
+                guard shown else { return }
+                PlayerService.shared.showNowPlaying = false
+                goToPlayerTab()
+            }
+    }
+}
+
 private struct PlayerChromeGate<Gated: ViewModifier>: ViewModifier {
     @ObservedObject private var chrome = PlayerChromeState.shared
     let gated: (_ showsNowPlaying: Bool) -> Gated

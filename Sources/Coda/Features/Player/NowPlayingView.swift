@@ -38,6 +38,10 @@ private enum PortraitPageMotion {
 struct NowPlayingView: View {
     let onOpenDestination: (Destination) -> Void
     let backgroundColorScheme: ColorScheme
+    /// Resident in the phone's middle tab instead of presented as an overlay:
+    /// there is nothing to dismiss, tapping the artwork does nothing, and the
+    /// page must not force the whole window dark.
+    var isEmbeddedInTab = false
 
     @EnvironmentObject private var player: PlayerService
     @EnvironmentObject private var account: AccountStore
@@ -121,14 +125,15 @@ struct NowPlayingView: View {
         // The iPad player is an overlay. A preferredColorScheme would escape
         // to the app window, then flip the browsing page when this view exits.
         .environment(\.colorScheme, .dark)
-        .preferredColorScheme(UIDevice.current.userInterfaceIdiom == .pad ? nil : .dark)
+        .preferredColorScheme(
+            isEmbeddedInTab || UIDevice.current.userInterfaceIdiom == .pad ? nil : .dark)
         #else
         .environment(\.colorScheme, .dark)
         #endif
         #if os(iOS)
         .modifier(OfflinePlaybackAlert(player: player, onDownloads: { openTrackDestination(.downloaded) },
-            enabled: player.showNowPlaying))
-        .modifier(MeteredDownloadAlert(enabled: player.showNowPlaying))
+            enabled: isEmbeddedInTab || player.showNowPlaying))
+        .modifier(MeteredDownloadAlert(enabled: isEmbeddedInTab || player.showNowPlaying))
         #endif
         #if os(iOS)
         .task(id: currentArtworkURL) {
@@ -138,10 +143,10 @@ struct NowPlayingView: View {
             await player.loadCurrentLyricsIfNeeded()
         }
         .task(id: MotionCoverRequest(trackID: player.currentTrack?.id, enabled: motionCoverEnabled,
-                                     presented: player.showNowPlaying)) {
+                                     presented: isEmbeddedInTab || player.showNowPlaying)) {
             // Browsing never triggers a lookup, and the cover stays in place
             // while the closing page animates away.
-            guard player.showNowPlaying else { return }
+            guard isEmbeddedInTab || player.showNowPlaying else { return }
             await motionCover.load(motionCoverEnabled ? player.currentTrack : nil)
         }
         #endif
@@ -163,6 +168,7 @@ struct NowPlayingView: View {
     }
 
     private func close() {
+        guard !isEmbeddedInTab else { return }
         #if os(iOS)
         if let dismissNowPlayingAction {
             dismissNowPlayingAction()
@@ -658,7 +664,12 @@ struct NowPlayingView: View {
 
     @ViewBuilder
     private func portraitArtworkLink(size: CGFloat, expanded: Bool) -> some View {
-        if let album = player.currentTrack?.album, album.id != 0 {
+        if isEmbeddedInTab {
+            // Resident in the middle tab: tapping the artwork does nothing.
+            Color.clear.frame(width: size, height: size)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        } else if let album = player.currentTrack?.album, album.id != 0 {
             Button {
                 openTrackDestination(.album(album.id))
             } label: {

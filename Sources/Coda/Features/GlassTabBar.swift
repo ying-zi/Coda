@@ -156,6 +156,104 @@ struct GlassTabBar: View {
     }
 }
 
+/// The phone's bottom bar after the QQ Music Lite layout: a round home button,
+/// a wide play/pause capsule and a round "me" button, icons only, no titles.
+/// The capsule only ever shows the action it performs: pause while playing,
+/// play while paused. Tapping it away from the player tab goes to the player
+/// tab instead (the caller decides); tapping it on the player tab toggles.
+struct PlayerTabBar: View {
+    let selection: IOSTab
+    let onSelect: (IOSTab) -> Void
+    let onCenter: () -> Void
+
+    @EnvironmentObject private var player: PlayerService
+
+    private let buttonSize: CGFloat = 56
+
+    var body: some View {
+        HStack(spacing: 12) {
+            roundButton(isSelected: selection == .home, label: "主页") {
+                onSelect(.home)
+            } icon: {
+                Image(systemName: "house")
+                    .font(.system(size: 22, weight: .regular))
+            }
+
+            Button(action: onCenter) {
+                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 22, weight: .semibold))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: buttonSize)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
+
+            roundButton(isSelected: selection == .library, label: "我的") {
+                onSelect(.library)
+            } icon: {
+                FaceIcon()
+                    .frame(width: 26, height: 26)
+            }
+        }
+        .foregroundStyle(.primary)
+    }
+
+    private func roundButton<Icon: View>(
+        isSelected: Bool,
+        label: String,
+        action: @escaping () -> Void,
+        @ViewBuilder icon: () -> Icon
+    ) -> some View {
+        Button(action: action) {
+            icon()
+                .frame(width: buttonSize, height: buttonSize)
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay {
+                    if isSelected {
+                        Circle().strokeBorder(Color.primary.opacity(0.35), lineWidth: 1)
+                    }
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .opacity(isSelected ? 1 : 0.75)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// A simple round face outline, after QQ Music Lite's "me" button.
+struct FaceIcon: View {
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            ZStack {
+                Circle()
+                    .stroke(lineWidth: max(1.4, w * 0.06))
+                Circle()
+                    .frame(width: w * 0.09, height: w * 0.09)
+                    .offset(x: -w * 0.17, y: -h * 0.10)
+                Circle()
+                    .frame(width: w * 0.09, height: w * 0.09)
+                    .offset(x: w * 0.17, y: -h * 0.10)
+                Path { path in
+                    path.addArc(
+                        center: CGPoint(x: w / 2, y: h * 0.52),
+                        radius: w * 0.22,
+                        startAngle: .degrees(25),
+                        endAngle: .degrees(155),
+                        clockwise: false
+                    )
+                }
+                .stroke(style: StrokeStyle(lineWidth: max(1.4, w * 0.06), lineCap: .round))
+            }
+        }
+    }
+}
+
 /// One tab bar item: icon over title, tinted when selected.
 struct TabBarItemLabel: View {
     struct Metrics {

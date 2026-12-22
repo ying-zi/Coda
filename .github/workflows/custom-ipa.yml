@@ -20,14 +20,24 @@ env:
 
 jobs:
   build-ipa:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check pinned Xcode
+      - name: Select Xcode
         run: |
-          [ -d "$DEVELOPER_DIR" ] || { echo "Pinned Xcode not on this runner: $DEVELOPER_DIR" >&2; exit 1; }
+          ls -d /Applications/Xcode*.app || true
+          if [ -d "$DEVELOPER_DIR" ]; then
+            echo "Using pinned $DEVELOPER_DIR"
+          else
+            # macos-26 runners never got assigned on this account, so fall
+            # back to the newest Xcode 26.x on the macos-15 image.
+            CANDIDATE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+            [ -n "$CANDIDATE" ] || { echo "No Xcode 26.x on this runner" >&2; exit 1; }
+            echo "DEVELOPER_DIR=$CANDIDATE/Contents/Developer" >> "$GITHUB_ENV"
+            export DEVELOPER_DIR="$CANDIDATE/Contents/Developer"
+          fi
           xcodebuild -version
 
       - name: Build unsigned iOS IPA
